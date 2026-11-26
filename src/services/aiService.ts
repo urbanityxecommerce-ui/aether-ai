@@ -1,5 +1,5 @@
 /**
- * Aether AI request engine.
+ * Blackscorpio AI request engine.
  *
  * One entry point (`generateAIResponse`) that:
  *  - picks a model per provider,
@@ -404,7 +404,7 @@ async function callOpenAICompatible(opts: {
     dangerouslyAllowBrowser: true,
     defaultHeaders:
       opts.provider === 'openrouter'
-        ? { 'HTTP-Referer': typeof location !== 'undefined' ? location.origin : 'https://aether.ai', 'X-Title': 'Aether AI' }
+        ? { 'HTTP-Referer': typeof location !== 'undefined' ? location.origin : 'https://blackscorpio-ai.vercel.app', 'X-Title': 'Blackscorpio AI' }
         : undefined,
     maxRetries: 0,
   });

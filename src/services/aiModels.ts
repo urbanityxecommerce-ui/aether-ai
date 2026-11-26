@@ -68,9 +68,9 @@ export const PROVIDER_LIST: ProviderMeta[] = PROVIDER_ORDER.map((id) => PROVIDER
 
 export const MODEL_CATALOG: ModelOption[] = [
   // ---- Gemini -------------------------------------------------------------
-  { id: 'gemini-3.1-pro-preview', label: 'Aether Pro', provider: 'gemini', vision: true, search: true, note: 'Deepest reasoning' },
-  { id: 'gemini-3-flash-preview', label: 'Aether Flash', provider: 'gemini', vision: true, search: true, note: 'Balanced' },
-  { id: 'gemini-3.1-flash-lite-preview', label: 'Aether Lite', provider: 'gemini', vision: true, search: true, note: 'Cheapest' },
+  { id: 'gemini-3.1-pro-preview', label: 'Blackscorpio Pro', provider: 'gemini', vision: true, search: true, note: 'Deepest reasoning' },
+  { id: 'gemini-3-flash-preview', label: 'Blackscorpio Flash', provider: 'gemini', vision: true, search: true, note: 'Balanced' },
+  { id: 'gemini-3.1-flash-lite-preview', label: 'Blackscorpio Lite', provider: 'gemini', vision: true, search: true, note: 'Cheapest' },
   { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', provider: 'gemini', vision: true, search: true, note: 'Stable fallback' },
   { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', provider: 'gemini', vision: true, search: true, note: 'Stable & quick' },
 
@@ -185,10 +185,10 @@ export function buildSystemInstruction(settings: PromptSettings, extraContext?: 
   });
 
   return [
-    base || 'You are Aether, a highly capable AI assistant.',
+    base || 'You are Blackscorpio, a highly capable AI assistant.',
     vibe,
     STYLE_GUIDE,
-    `Context: today is ${today}. You are running inside the Aether AI chat app.`,
+    `Context: today is ${today}. You are running inside the Blackscorpio AI chat app.`,
     extraContext || '',
   ]
     .filter(Boolean)
