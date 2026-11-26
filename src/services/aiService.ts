@@ -162,15 +162,32 @@ interface AttemptPlan {
   model: string;
 }
 
+/** The only fully uncensored model in the catalog; used first in uncensored mode. */
+export const UNCENSORED_MODEL = 'cognitivecomputations/dolphin-mistral-24b-venice-edition';
+
 function buildAttempts(settings: AISettingsLike, needVision: boolean): AttemptPlan[] {
   const disabled = new Set(settings.disabledProviders || []);
   const plans: AttemptPlan[] = [];
+
+  // Uncensored mode answers with the unfiltered model first when its key is
+  // present, so a normal question never hits a safety-tuned model's refusal.
+  if (
+    settings.aiVibe === 'uncensored' &&
+    !disabled.has('openrouter') &&
+    hasKey('openrouter', settings) &&
+    !needVision
+  ) {
+    plans.push({ provider: 'openrouter', model: UNCENSORED_MODEL });
+  }
 
   for (const provider of orderedProviders(settings)) {
     if (disabled.has(provider)) continue;
     if (!hasKey(provider, settings)) continue;
     const models = providerModelCandidates(provider, settings).filter((m) => !needVision || modelSupportsVision(m));
-    for (const model of models) plans.push({ provider, model });
+    for (const model of models) {
+      if (plans.some((p) => p.provider === provider && p.model === model)) continue;
+      plans.push({ provider, model });
+    }
   }
 
   if (settings.fallbackEnabled === false) {
