@@ -480,9 +480,11 @@ export async function generateAIResponse(options: AIRequestOptions): Promise<AIR
   }
 
   const attempts: AIAttempt[] = [];
+  const skipProviders = new Set<ProviderId>();
   let lastError: any = null;
 
   for (const plan of plans) {
+    if (skipProviders.has(plan.provider)) continue;
     if (signal?.aborted) {
       throw Object.assign(new Error('Generation stopped.'), { kind: 'aborted' as AIErrorKind, attempts });
     }
@@ -561,6 +563,12 @@ export async function generateAIResponse(options: AIRequestOptions): Promise<AIR
           error: errorDetail(err),
           ms: Date.now() - attemptStart,
         });
+
+        // A rejected key will reject every model, so move on to the next provider.
+        if (kind === 'auth') {
+          skipProviders.add(plan.provider);
+          break;
+        }
 
         // Retry the same model once for flaky networks, with a short backoff.
         if (isRetryableSameModel(kind) && attemptNo < 2 && !forwarded) {

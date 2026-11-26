@@ -35,28 +35,27 @@ import Markdown from 'react-markdown';
 import { motion, AnimatePresence } from "motion/react";
 import { 
   auth, 
-  db, 
   googleProvider, 
   signInWithPopup, 
   signOut, 
   onAuthStateChanged, 
   FirebaseUser,
-  collection,
-  doc,
-  setDoc,
-  getDoc,
-  getDocs,
-  query,
-  orderBy,
-  onSnapshot,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  serverTimestamp,
-  Timestamp,
-  handleFirestoreError,
-  OperationType
 } from './firebase';
+import {
+  clearMessages as clearStoredMessages,
+  createSession as createStoredSession,
+  deleteMessage as deleteStoredMessage,
+  deleteSession as deleteStoredSession,
+  detectStorageMode,
+  saveMessage as saveStoredMessage,
+  seedLocalStore,
+  subscribeMessages,
+  subscribeSessions,
+  updateSession as updateStoredSession,
+  type StorageMode,
+  type StoredMessage,
+  type StoredSession,
+} from './services/chatStore';
 
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
@@ -115,6 +114,14 @@ interface ToastMessage {
 }
 
 const SETTINGS_STORAGE_KEY = 'aether.settings.v3';
+
+/** Normalise dates coming from Firestore timestamps, ISO strings or Dates. */
+function toDate(value: unknown): Date | undefined {
+  if (!value) return undefined;
+  if (value instanceof Date) return value;
+  const parsed = new Date(value as string);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+}
 const LEGACY_GEMINI_KEY = 'customGeminiApiKey';
 const LEGACY_GROQ_KEY = 'customGroqApiKey';
 const LEGACY_OPENROUTER_KEY = 'customOpenRouterApiKey';
@@ -184,6 +191,8 @@ If the user provides an image, analyze it thoroughly and answer questions based 
 export default function App() {
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [storageMode, setStorageMode] = useState<StorageMode>('local');
+  const ownerId = user?.uid ?? null;
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -428,11 +437,9 @@ export default function App() {
   };
 
   const renameSession = async (sessionId: string, newTitle: string) => {
-    if (!user || !newTitle.trim()) return;
+    if (!newTitle.trim()) return;
     try {
-      await updateDoc(doc(db, 'users', user.uid, 'sessions', sessionId), {
-        title: newTitle
-      });
+      await runStorage((mode, uid) => updateStoredSession(mode, uid, sessionId, { title: newTitle }));
     } catch (err) {
       console.error("Rename Session Error:", err);
     }
@@ -527,24 +534,49 @@ export default function App() {
     checkPermissions();
   }, []);
 
+  // Latest chat state, so a cloud failure can hand it over to the local store.
+  const sessionsRef = useRef<ChatSession[]>([]);
+  const messagesRef = useRef<Message[]>([]);
+  const currentSessionRef = useRef<string | null>(null);
+  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
+  useEffect(() => { currentSessionRef.current = currentSessionId; }, [currentSessionId]);
+
+  /** Keep working when Firestore is unreachable: chats live in this browser. */
+  const fallBackToLocal = useCallback((reason?: unknown) => {
+    console.warn('Switching to local chat storage:', reason);
+    setStorageMode('local');
+    seedLocalStore(
+      sessionsRef.current as unknown as StoredSession[],
+      currentSessionRef.current,
+      messagesRef.current as unknown as StoredMessage[],
+    );
+    showToast('Cloud sync is off — your chats are saved in this browser.', 'info');
+  }, [showToast]);
+
+  /** Run a storage action on the active backend, retrying locally if the cloud fails. */
+  const runStorage = useCallback(
+    async <T,>(action: (mode: StorageMode, uid: string | null) => Promise<T>): Promise<T> => {
+      try {
+        return await action(storageMode, ownerId);
+      } catch (err) {
+        console.error('Chat storage error:', err);
+        fallBackToLocal(err);
+        return action('local', null);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [storageMode, ownerId, fallBackToLocal],
+  );
+
   // Auth Listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       setUser(u);
       setAuthReady(true);
-      if (u) {
-        // Sync user profile
-        setDoc(doc(db, 'users', u.uid), {
-          uid: u.uid,
-          email: u.email,
-          displayName: u.displayName,
-          photoURL: u.photoURL,
-          createdAt: serverTimestamp()
-        }, { merge: true });
-      } else {
-        setSessions([]);
+      void detectStorageMode(u?.uid ?? null).then((mode) => setStorageMode(mode));
+      if (!u) {
         setCurrentSessionId(null);
-        setMessages([]);
       }
     });
     return () => unsubscribe();
@@ -552,53 +584,70 @@ export default function App() {
 
   // Fetch Sessions
   useEffect(() => {
-    if (!user) return;
-    const q = query(collection(db, 'users', user.uid, 'sessions'), orderBy('lastUpdatedAt', 'desc'));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const sessionList = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data(),
-        createdAt: (doc.data().createdAt as Timestamp)?.toDate(),
-        lastUpdatedAt: (doc.data().lastUpdatedAt as Timestamp)?.toDate()
-      })) as ChatSession[];
-      
-      // Sort: Pinned first, then by lastUpdatedAt
-      const sortedSessions = [...sessionList].sort((a, b) => {
-        if (a.isPinned && !b.isPinned) return -1;
-        if (!a.isPinned && b.isPinned) return 1;
-        return (b.lastUpdatedAt?.getTime() || 0) - (a.lastUpdatedAt?.getTime() || 0);
-      });
-      
-      setSessions(sortedSessions);
-    });
-    return () => unsubscribe();
-  }, [user]);
+    return subscribeSessions(
+      storageMode,
+      ownerId,
+      (rows) => {
+        const sessionList = rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          isPinned: !!row.isPinned,
+          createdAt: toDate(row.createdAt),
+          lastUpdatedAt: toDate(row.lastUpdatedAt),
+        })) as ChatSession[];
+
+        // Sort: Pinned first, then by lastUpdatedAt
+        const sortedSessions = [...sessionList].sort((a, b) => {
+          if (a.isPinned && !b.isPinned) return -1;
+          if (!a.isPinned && b.isPinned) return 1;
+          return (b.lastUpdatedAt?.getTime() || 0) - (a.lastUpdatedAt?.getTime() || 0);
+        });
+
+        setSessions(sortedSessions);
+      },
+      fallBackToLocal,
+    );
+  }, [storageMode, ownerId, fallBackToLocal]);
+
+  // Reopen the most recent chat after a reload instead of an empty screen.
+  useEffect(() => {
+    if (!currentSessionId && sessions.length > 0) {
+      setCurrentSessionId(sessions[0].id);
+    }
+  }, [sessions, currentSessionId]);
 
   // Fetch Messages
   useEffect(() => {
-    if (!user || !currentSessionId) {
+    if (!currentSessionId) {
       setMessages([]);
       return;
     }
-    const q = query(collection(db, 'users', user.uid, 'sessions', currentSessionId, 'messages'), orderBy('timestamp', 'asc'));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const messageList = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data(),
-        timestamp: (doc.data().timestamp as Timestamp)?.toDate()
-      })) as Message[];
-      setMessages(messageList);
-    });
-    return () => unsubscribe();
-  }, [user, currentSessionId]);
+    return subscribeMessages(
+      storageMode,
+      ownerId,
+      currentSessionId,
+      (rows) => {
+        setMessages(
+          rows.map((row) => ({
+            id: row.id,
+            role: row.role,
+            content: row.content,
+            image: row.image || undefined,
+            timestamp: toDate(row.timestamp),
+          })) as Message[],
+        );
+      },
+      fallBackToLocal,
+    );
+  }, [storageMode, ownerId, currentSessionId, fallBackToLocal]);
 
   const togglePin = async (sessionId: string, currentPinned: boolean) => {
-    if (!user) return;
-    const sessionRef = doc(db, 'users', user.uid, 'sessions', sessionId);
     try {
-      await updateDoc(sessionRef, { isPinned: !currentPinned });
+      await runStorage((mode, uid) =>
+        updateStoredSession(mode, uid, sessionId, { isPinned: !currentPinned }),
+      );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/sessions/${sessionId}`);
+      console.error('Pin Chat Error:', err);
     }
   };
 
@@ -608,7 +657,6 @@ export default function App() {
 
   // --- Live Call Logic ---
   const startCall = async () => {
-    if (!user) return;
     setIsCallActive(true);
     setIsCallConnecting(true);
     setError(null);
@@ -826,9 +874,22 @@ export default function App() {
   const login = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch (err) {
+      setError(null);
+    } catch (err: any) {
       console.error("Login Error:", err);
-      setError("Login failed. Please try again.");
+      const code = String(err?.code || '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      if (code === 'auth/unauthorized-domain') {
+        setError(
+          'Google sign-in is not allowed on this domain yet. You can still chat normally — messages are saved in this browser. To enable sync, add this domain in Firebase → Authentication → Settings → Authorized domains.',
+        );
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        setError('Your browser blocked the sign-in popup. Allow popups for this site and try again.');
+        return;
+      }
+      setError('Google sign-in failed. You can keep chatting — messages are saved in this browser.');
     }
   };
 
@@ -841,29 +902,27 @@ export default function App() {
   };
 
   const createNewSession = async () => {
-    if (!user) return;
     const sessionId = crypto.randomUUID();
-    const sessionRef = doc(db, 'users', user.uid, 'sessions', sessionId);
-    await setDoc(sessionRef, {
-      id: sessionId,
-      userId: user.uid,
-      title: 'New Chat',
-      createdAt: serverTimestamp(),
-      lastUpdatedAt: serverTimestamp()
-    });
+    try {
+      await runStorage((mode, uid) =>
+        createStoredSession(mode, uid, { id: sessionId, title: 'New Chat' }),
+      );
+    } catch (err) {
+      console.error('New Chat Error:', err);
+    }
     setCurrentSessionId(sessionId);
   };
 
   const deleteSession = async (sessionId: string) => {
-    if (!user) return;
     if (!window.confirm('Delete this chat and all of its messages?')) return;
     try {
-      await deleteDoc(doc(db, 'users', user.uid, 'sessions', sessionId));
+      await runStorage((mode, uid) => deleteStoredSession(mode, uid, sessionId));
       if (currentSessionId === sessionId) {
         setCurrentSessionId(null);
       }
     } catch (err) {
       console.error("Delete Session Error:", err);
+      showToast('Could not delete that chat. Try again.', 'error');
     }
   };
 
@@ -945,28 +1004,17 @@ export default function App() {
 
   /** Create a chat on demand so every action works from a blank screen. */
   const ensureSession = async (titleHint?: string): Promise<string | null> => {
-    if (!user) return null;
     if (currentSessionId) return currentSessionId;
 
     const sessionId = crypto.randomUUID();
     const title = (titleHint || '').trim().slice(0, 48) || 'New Chat';
-    try {
-      await setDoc(doc(db, 'users', user.uid, 'sessions', sessionId), {
-        id: sessionId,
-        userId: user.uid,
-        title,
-        createdAt: serverTimestamp(),
-        lastUpdatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/sessions/${sessionId}`);
-    }
+    await runStorage((mode, uid) => createStoredSession(mode, uid, { id: sessionId, title }));
     setCurrentSessionId(sessionId);
     return sessionId;
   };
 
   const generateImage = async () => {
-    if (!user || !input.trim() || isLoading) return;
+    if (!input.trim() || isLoading) return;
     const prompt = input.trim();
 
     setIsLoading(true);
@@ -979,24 +1027,25 @@ export default function App() {
       setInput('');
 
       const userMessageId = crypto.randomUUID();
-      await setDoc(doc(db, 'users', user.uid, 'sessions', sessionId, 'messages', userMessageId), {
-        id: userMessageId,
-        role: 'user',
-        content: `Generate an image: ${prompt}`,
-        timestamp: serverTimestamp(),
-      });
+      await runStorage((mode, uid) =>
+        saveStoredMessage(mode, uid, sessionId, {
+          id: userMessageId,
+          role: 'user',
+          content: `Generate an image: ${prompt}`,
+        }),
+      );
 
       const { dataUrl } = await generateImageWithFallback({ settings, prompt });
 
       const botMessageId = crypto.randomUUID();
-      await setDoc(doc(db, 'users', user.uid, 'sessions', sessionId, 'messages', botMessageId), {
-        id: botMessageId,
-        role: 'bot',
-        content: `Here is the image for: "${prompt}"`,
-        image: dataUrl,
-        timestamp: serverTimestamp(),
-      });
-      await updateDoc(doc(db, 'users', user.uid, 'sessions', sessionId), { lastUpdatedAt: serverTimestamp() });
+      await runStorage((mode, uid) =>
+        saveStoredMessage(mode, uid, sessionId, {
+          id: botMessageId,
+          role: 'bot',
+          content: `Here is the image for: "${prompt}"`,
+          image: dataUrl,
+        }),
+      );
       showToast('Image generated.', 'ok');
     } catch (err: any) {
       console.error('Image Gen Error:', err);
@@ -1103,20 +1152,15 @@ export default function App() {
   };
 
   const saveBotMessage = async (content: string, sessionId: string, image?: string) => {
-    if (!user) return null;
     const botMessageId = crypto.randomUUID();
-    try {
-      await setDoc(doc(db, 'users', user.uid, 'sessions', sessionId, 'messages', botMessageId), {
+    await runStorage((mode, uid) =>
+      saveStoredMessage(mode, uid, sessionId, {
         id: botMessageId,
         role: 'bot',
         content,
-        ...(image ? { image } : {}),
-        timestamp: serverTimestamp(),
-      });
-      await updateDoc(doc(db, 'users', user.uid, 'sessions', sessionId), { lastUpdatedAt: serverTimestamp() });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/sessions/${sessionId}/messages/${botMessageId}`);
-    }
+        image: image || null,
+      }),
+    );
     return botMessageId;
   };
 
@@ -1133,7 +1177,6 @@ export default function App() {
     currentImage: string | null,
     sessionId: string,
   ) => {
-    if (!user) return;
     setIsLoading(true);
     setError(null);
     setLastFailed(null);
@@ -1199,6 +1242,10 @@ export default function App() {
 
       setError(err?.message || 'Failed to reach the AI. Please try again.');
       setLastFailed({ kind: 'send', label: 'Retry message' });
+      if (activeChain.length === 0) {
+        setSettingsTab('providers');
+        setIsSettingsOpen(true);
+      }
     } finally {
       setIsLoading(false);
       setStreamingText(null);
@@ -1208,10 +1255,6 @@ export default function App() {
 
   const handleSend = async () => {
     if ((!input.trim() && !selectedImage) || isLoading) return;
-    if (!user) {
-      login();
-      return;
-    }
 
     const text = input.trim();
 
@@ -1228,13 +1271,14 @@ export default function App() {
       setSelectedImage(null);
       setEditingMessageId(null);
 
-      await setDoc(doc(db, 'users', user.uid, 'sessions', sessionId, 'messages', messageId), {
-        id: messageId,
-        role: 'user',
-        content: text,
-        image: processedImage || null,
-        timestamp: serverTimestamp(),
-      });
+      await runStorage((mode, uid) =>
+        saveStoredMessage(mode, uid, sessionId, {
+          id: messageId,
+          role: 'user',
+          content: text,
+          image: processedImage || null,
+        }),
+      );
 
       // A fresh chat keeps the placeholder title until the first real message.
       const existingTitle = sessions.find((s) => s.id === sessionId)?.title;
@@ -1251,7 +1295,7 @@ export default function App() {
   };
 
   const handleRegenerate = async () => {
-    if (!user || !currentSessionId || messages.length < 1 || isLoading) return;
+    if (!currentSessionId || messages.length < 1 || isLoading) return;
 
     try {
       const lastUserMsgIdx = [...messages].reverse().findIndex(m => m.role === 'user');
@@ -1263,12 +1307,7 @@ export default function App() {
       // Delete messages after the last user message
       const messagesToDelete = messages.slice(actualIdx + 1);
       for (const msg of messagesToDelete) {
-        const path = `users/${user.uid}/sessions/${currentSessionId}/messages/${msg.id}`;
-        try {
-          await deleteDoc(doc(db, 'users', user.uid, 'sessions', currentSessionId, 'messages', msg.id));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.DELETE, path);
-        }
+        await runStorage((mode, uid) => deleteStoredMessage(mode, uid, currentSessionId, msg.id));
       }
       
       const newHistory = messages.slice(0, actualIdx);
@@ -1286,7 +1325,7 @@ export default function App() {
   };
 
   const handleEditResend = async () => {
-    if (!user || !currentSessionId || !editingMessageId || isLoading) return;
+    if (!currentSessionId || !editingMessageId || isLoading) return;
 
     try {
       const msgIdx = messages.findIndex(m => m.id === editingMessageId);
@@ -1295,12 +1334,7 @@ export default function App() {
       // Delete all messages from this point onwards
       const messagesToDelete = messages.slice(msgIdx);
       for (const msg of messagesToDelete) {
-        const path = `users/${user.uid}/sessions/${currentSessionId}/messages/${msg.id}`;
-        try {
-          await deleteDoc(doc(db, 'users', user.uid, 'sessions', currentSessionId, 'messages', msg.id));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.DELETE, path);
-        }
+        await runStorage((mode, uid) => deleteStoredMessage(mode, uid, currentSessionId, msg.id));
       }
 
       const messageId = crypto.randomUUID();
@@ -1310,10 +1344,9 @@ export default function App() {
       }
       const editedUserMsg = {
         id: messageId,
-        role: 'user',
+        role: 'user' as const,
         content: input,
         image: processedImage || null,
-        timestamp: serverTimestamp(),
       };
 
       const currentInput = input;
@@ -1324,12 +1357,9 @@ export default function App() {
       setSelectedImage(null);
       setEditingMessageId(null);
 
-      const messagePath = `users/${user.uid}/sessions/${currentSessionId}/messages/${messageId}`;
-      try {
-        await setDoc(doc(db, 'users', user.uid, 'sessions', currentSessionId, 'messages', messageId), editedUserMsg);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, messagePath);
-      }
+      await runStorage((mode, uid) =>
+        saveStoredMessage(mode, uid, currentSessionId, editedUserMsg),
+      );
       await generateResponse(newHistory, currentInput, currentImage, currentSessionId);
     } catch (err) {
       console.error("Edit Resend Error:", err);
@@ -1349,7 +1379,7 @@ export default function App() {
   };
 
   const clearChat = async () => {
-    if (!user || !currentSessionId) return;
+    if (!currentSessionId) return;
     if (messages.length > 0 && !window.confirm('Delete every message in this chat? This cannot be undone.')) return;
     if (isLoading) stopGeneration();
     window.speechSynthesis?.cancel();
@@ -1357,9 +1387,7 @@ export default function App() {
     setIsSpeaking(null);
 
     try {
-      const q = query(collection(db, 'users', user.uid, 'sessions', currentSessionId, 'messages'));
-      const snapshot = await getDocs(q);
-      await Promise.all(snapshot.docs.map((d) => deleteDoc(d.ref)));
+      await runStorage((mode, uid) => clearStoredMessages(mode, uid, currentSessionId));
       setError(null);
       setSelectedImage(null);
       setEditingMessageId(null);
@@ -1383,38 +1411,6 @@ export default function App() {
     return (
       <div className="h-screen bg-[#0a0a0a] flex items-center justify-center">
         <Loader2 className="animate-spin text-blue-500" size={48} />
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="h-screen bg-[#0a0a0a] flex flex-col items-center justify-center p-6 text-center">
-        <motion.div 
-          initial={{ scale: 0.9, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          className="max-w-md space-y-8"
-        >
-          <div className="flex justify-center">
-            <div className="p-6 bg-blue-600 rounded-3xl shadow-2xl shadow-blue-600/20">
-              <Sparkles size={64} className="text-white" />
-            </div>
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-4xl font-bold tracking-tight text-white">Blackscorpio AI</h1>
-            <p className="text-gray-400">Your persistent, uncensored, and human-like AI companion.</p>
-          </div>
-          <button 
-            onClick={login}
-            className="w-full flex items-center justify-center gap-3 px-8 py-4 bg-white text-black rounded-2xl font-semibold hover:bg-gray-200 transition-all active:scale-95 shadow-xl"
-          >
-            <LogIn size={20} />
-            Sign in with Google
-          </button>
-          <p className="text-xs text-gray-600">
-            Securely store your chat history and access it from anywhere.
-          </p>
-        </motion.div>
       </div>
     );
   }
@@ -1565,7 +1561,7 @@ export default function App() {
               className="flex-1 min-w-0 flex items-center gap-3 p-2 rounded-2xl bg-white/5 border border-white/5 hover:bg-white/10 transition-all group"
               title="Your profile"
             >
-              {user.photoURL ? (
+              {user?.photoURL ? (
                 <img src={user.photoURL} alt="Profile" className="w-8 h-8 rounded-full border border-white/10 group-hover:border-blue-500/50 transition-colors" />
               ) : (
                 <div className="w-8 h-8 rounded-full bg-blue-500/20 flex items-center justify-center text-blue-300">
@@ -1573,8 +1569,12 @@ export default function App() {
                 </div>
               )}
               <div className="truncate text-left">
-                <p className="text-xs font-bold text-white truncate">{user.displayName || 'Blackscorpio user'}</p>
-                <p className="text-[10px] text-gray-500 truncate">{user.email}</p>
+                <p className="text-xs font-bold text-white truncate">
+                  {user?.displayName || (user ? 'Blackscorpio user' : 'Guest mode')}
+                </p>
+                <p className="text-[10px] text-gray-500 truncate">
+                  {user?.email || (storageMode === 'cloud' ? 'Cloud sync on' : 'Saved in this browser')}
+                </p>
               </div>
             </button>
             <button 
@@ -1674,8 +1674,12 @@ export default function App() {
             >
               <Trash2 size={20} />
             </button>
-            <button onClick={logout} className="md:hidden p-2.5 text-gray-400 hover:text-white transition-colors">
-              <LogOut size={20} />
+            <button
+              onClick={user ? logout : login}
+              className="md:hidden p-2.5 text-gray-400 hover:text-white transition-colors"
+              title={user ? 'Sign out' : 'Sign in'}
+            >
+              {user ? <LogOut size={20} /> : <LogIn size={20} />}
             </button>
           </div>
         </header>
@@ -1689,7 +1693,9 @@ export default function App() {
                 <Sparkles size={80} className="text-blue-500 relative z-10 animate-bounce" />
               </div>
               <div className="space-y-2">
-                <h2 className="text-3xl font-bold tracking-tight text-white">Welcome back, {user.displayName?.split(' ')[0]}</h2>
+                <h2 className="text-3xl font-bold tracking-tight text-white">
+                  Welcome back, {user?.displayName?.split(' ')[0] || 'friend'}
+                </h2>
                 <p className="max-w-md text-gray-400 text-sm leading-relaxed">
                   I'm Blackscorpio, your uncensored AI companion. Your chats are saved securely in the cloud. How can we push boundaries today?
                 </p>
@@ -2574,15 +2580,17 @@ export default function App() {
                     <div className="relative">
                       <div className="absolute inset-0 bg-blue-500/20 blur-2xl rounded-full"></div>
                       <img 
-                        src={user.photoURL || ''} 
+                        src={user?.photoURL || ''} 
                         alt="Profile" 
-                        className="w-24 h-24 rounded-[32px] border-4 border-[#0a0a0a] relative z-10 shadow-2xl" 
+                        className="w-24 h-24 rounded-[32px] border-4 border-[#0a0a0a] relative z-10 shadow-2xl bg-[#141414] object-cover" 
                       />
                     </div>
                     
                     <div className="space-y-1">
-                      <h2 className="text-2xl font-bold text-white">{user.displayName}</h2>
-                      <p className="text-gray-400 text-sm">{user.email}</p>
+                      <h2 className="text-2xl font-bold text-white">{user?.displayName || 'Guest'}</h2>
+                      <p className="text-gray-400 text-sm">
+                        {user?.email || 'Not signed in — chats are saved in this browser'}
+                      </p>
                     </div>
 
                     <div className="w-full grid grid-cols-2 gap-3 pt-4">
@@ -2608,11 +2616,11 @@ export default function App() {
 
                     <div className="w-full pt-4 space-y-3">
                       <button 
-                        onClick={logout}
+                        onClick={user ? logout : login}
                         className="w-full flex items-center justify-center gap-3 px-6 py-4 bg-red-600/10 hover:bg-red-600/20 text-red-400 rounded-2xl font-bold transition-all border border-red-500/20"
                       >
-                        <LogOut size={18} />
-                        Sign Out
+                        {user ? <LogOut size={18} /> : <LogIn size={18} />}
+                        {user ? 'Sign Out' : 'Sign in with Google'}
                       </button>
                     </div>
                   </div>
