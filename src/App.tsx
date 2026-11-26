@@ -1697,7 +1697,11 @@ export default function App() {
                   Welcome back, {user?.displayName?.split(' ')[0] || 'friend'}
                 </h2>
                 <p className="max-w-md text-gray-400 text-sm leading-relaxed">
-                  I'm Blackscorpio, your uncensored AI companion. Your chats are saved securely in the cloud. How can we push boundaries today?
+                  I'm Blackscorpio, your uncensored AI companion.{' '}
+                  {user && storageMode === 'cloud'
+                    ? 'Your chats are saved securely in the cloud.'
+                    : 'Your chats are saved in this browser.'}{' '}
+                  How can we push boundaries today?
                 </p>
               </div>
               {activeChain.length === 0 && (
