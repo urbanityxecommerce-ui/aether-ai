@@ -70,9 +70,9 @@ export const MODEL_CATALOG: ModelOption[] = [
   // ---- Gemini -------------------------------------------------------------
   { id: 'gemini-3.1-pro-preview', label: 'Blackscorpio Pro', provider: 'gemini', vision: true, search: true, note: 'Deepest reasoning' },
   { id: 'gemini-3-flash-preview', label: 'Blackscorpio Flash', provider: 'gemini', vision: true, search: true, note: 'Balanced' },
-  { id: 'gemini-3.1-flash-lite-preview', label: 'Blackscorpio Lite', provider: 'gemini', vision: true, search: true, note: 'Cheapest' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', provider: 'gemini', vision: true, search: true, note: 'Stable fallback' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', provider: 'gemini', vision: true, search: true, note: 'Stable & quick' },
+  { id: 'gemini-3.1-flash-lite', label: 'Blackscorpio Lite', provider: 'gemini', vision: true, search: true, note: 'Cheapest' },
+  { id: 'gemini-3.1-flash-lite-preview', label: 'Gemini 3.1 Flash Lite', provider: 'gemini', vision: true, search: true, note: 'Preview' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'gemini', vision: true, search: true, note: 'Newest flash' },
 
   // ---- Groq ---------------------------------------------------------------
   // Groq retired the Llama 3.x ids for free/developer keys on 2026-08-16, so
@@ -80,7 +80,7 @@ export const MODEL_CATALOG: ModelOption[] = [
   { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', provider: 'groq', note: 'Best quality on Groq' },
   { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', provider: 'groq', note: 'Instant' },
   { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', provider: 'groq', vision: true, note: 'Blunt & multimodal' },
-  { id: 'meta-models/muse-spark-open', label: 'Muse Spark', provider: 'groq', note: 'Open weights' },
+
 
   // ---- OpenRouter ---------------------------------------------------------
   { id: 'openrouter/auto', label: 'Auto Router', provider: 'openrouter', vision: true, note: 'Picks the best model' },
@@ -97,21 +97,21 @@ export const MODEL_CATALOG: ModelOption[] = [
 ];
 
 export const IMAGE_MODELS = [
+  'gemini-3.1-flash-image',
   'gemini-3.1-flash-image-preview',
   'gemini-2.5-flash-image',
-  'gemini-2.0-flash-preview-image-generation',
 ];
 
 export const LIVE_MODELS = [
-  'gemini-live-2.5-flash-preview',
-  'gemini-2.0-flash-live-001',
   'gemini-3.1-flash-live-preview',
+  'gemini-2.5-flash-native-audio-latest',
+  'gemini-3.8-live',
 ];
 
-export const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+export const TTS_MODEL = 'gemini-3.1-flash-tts-preview';
 
 export const DEFAULT_MODELS: Record<ProviderId, string> = {
-  gemini: 'gemini-3.1-pro-preview',
+  gemini: 'gemini-3-flash-preview',
   groq: 'openai/gpt-oss-120b',
   openrouter: 'openrouter/auto',
 };

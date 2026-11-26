@@ -136,7 +136,7 @@ function loadSettings(): AppSettings {
   const defaults: AppSettings = {
     systemInstruction: DEFAULT_SYSTEM_INSTRUCTION,
     aiVibe: 'uncensored',
-    model: 'gemini-3.1-pro-preview',
+    model: 'gemini-3-flash-preview',
     customApiKey: localStorage.getItem(LEGACY_GEMINI_KEY) || '',
     groqApiKey: localStorage.getItem(LEGACY_GROQ_KEY) || '',
     openRouterApiKey: localStorage.getItem(LEGACY_OPENROUTER_KEY) || '',
@@ -204,6 +204,9 @@ const RETIRED_MODELS: Record<string, string> = {
   'meta-llama/llama-3.3-70b-instruct:free': 'meta-llama/llama-3.3-70b-instruct',
   'google/gemini-2.0-flash-001': 'google/gemini-3.8-flash',
   'x-ai/grok-4-fast': 'x-ai/grok-4.3',
+  'gemini-2.5-pro': 'gemini-3.1-pro-preview',
+  'gemini-2.5-flash': 'gemini-3-flash-preview',
+  'gemini-2.0-flash': 'gemini-3-flash-preview',
 };
 
 function migrateModelId(id?: string): string | undefined {
@@ -2564,7 +2567,7 @@ export default function App() {
                         ...settings,
                         systemInstruction: DEFAULT_SYSTEM_INSTRUCTION,
                         aiVibe: 'uncensored',
-                        model: 'gemini-3.1-pro-preview',
+                        model: 'gemini-3-flash-preview',
                         geminiModel: DEFAULT_MODELS.gemini,
                         groqModel: DEFAULT_MODELS.groq,
                         openRouterModel: DEFAULT_MODELS.openrouter,
