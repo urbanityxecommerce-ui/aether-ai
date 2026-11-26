@@ -1,0 +1,196 @@
+/**
+ * Central model / provider catalog.
+ *
+ * Everything the app knows about "which AI is this" lives here so the UI and the
+ * request engine can never drift apart.
+ */
+
+export type ProviderId = 'gemini' | 'groq' | 'openrouter';
+
+export type AIVibe = 'uncensored' | 'professional' | 'creative' | 'friendly';
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  provider: ProviderId;
+  vision?: boolean;
+  search?: boolean;
+  note?: string;
+}
+
+export interface ProviderMeta {
+  id: ProviderId;
+  name: string;
+  short: string;
+  tagline: string;
+  keyUrl: string;
+  keyPlaceholder: string;
+  freeNote: string;
+  accent: string;
+}
+
+export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
+  gemini: {
+    id: 'gemini',
+    name: 'Google Gemini',
+    short: 'Gemini',
+    tagline: 'Best reasoning, vision, image generation, voice & web grounding.',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    keyPlaceholder: 'AIza...',
+    freeNote: 'Free tier is generous — aistudio.google.com/apikey',
+    accent: 'from-blue-500 to-cyan-400',
+  },
+  groq: {
+    id: 'groq',
+    name: 'Groq',
+    short: 'Groq',
+    tagline: 'Insanely fast open models (Llama, GPT-OSS, Kimi).',
+    keyUrl: 'https://console.groq.com/keys',
+    keyPlaceholder: 'gsk_...',
+    freeNote: 'Free & fast — console.groq.com/keys',
+    accent: 'from-orange-500 to-amber-400',
+  },
+  openrouter: {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    short: 'OpenRouter',
+    tagline: 'One key, hundreds of models, free models included.',
+    keyUrl: 'https://openrouter.ai/keys',
+    keyPlaceholder: 'sk-or-v1-...',
+    freeNote: 'Free models available with :free suffix — openrouter.ai/keys',
+    accent: 'from-violet-500 to-fuchsia-400',
+  },
+};
+
+export const PROVIDER_ORDER: ProviderId[] = ['gemini', 'groq', 'openrouter'];
+
+export const PROVIDER_LIST: ProviderMeta[] = PROVIDER_ORDER.map((id) => PROVIDERS[id]);
+
+export const MODEL_CATALOG: ModelOption[] = [
+  // ---- Gemini -------------------------------------------------------------
+  { id: 'gemini-3.1-pro-preview', label: 'Aether Pro', provider: 'gemini', vision: true, search: true, note: 'Deepest reasoning' },
+  { id: 'gemini-3-flash-preview', label: 'Aether Flash', provider: 'gemini', vision: true, search: true, note: 'Balanced' },
+  { id: 'gemini-3.1-flash-lite-preview', label: 'Aether Lite', provider: 'gemini', vision: true, search: true, note: 'Cheapest' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', provider: 'gemini', vision: true, search: true, note: 'Stable fallback' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', provider: 'gemini', vision: true, search: true, note: 'Stable & quick' },
+
+  // ---- Groq ---------------------------------------------------------------
+  { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', provider: 'groq', note: 'Great all-rounder' },
+  { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B', provider: 'groq', note: 'Instant' },
+  { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', provider: 'groq', note: 'Big open model' },
+  { id: 'meta-llama/llama-4-scout-17b-16e-instruct', label: 'Llama 4 Scout 17B', provider: 'groq', vision: true, note: 'Vision capable' },
+  { id: 'moonshotai/kimi-k2-instruct', label: 'Kimi K2', provider: 'groq', note: 'Long context' },
+
+  // ---- OpenRouter ---------------------------------------------------------
+  { id: 'openrouter/auto', label: 'Auto Router', provider: 'openrouter', vision: true, note: 'Picks the best model' },
+  { id: 'deepseek/deepseek-chat-v3.1:free', label: 'DeepSeek V3.1 (free)', provider: 'openrouter', note: 'Free tier' },
+  { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B (free)', provider: 'openrouter', note: 'Free tier' },
+  { id: 'google/gemini-2.0-flash-001', label: 'Gemini 2.0 Flash', provider: 'openrouter', vision: true },
+  { id: 'anthropic/claude-sonnet-4.5', label: 'Claude Sonnet 4.5', provider: 'openrouter', vision: true, note: 'Premium' },
+  { id: 'openai/gpt-4o-mini', label: 'GPT-4o mini', provider: 'openrouter', vision: true },
+  { id: 'x-ai/grok-4-fast', label: 'Grok 4 Fast', provider: 'openrouter', vision: true },
+];
+
+export const IMAGE_MODELS = [
+  'gemini-3.1-flash-image-preview',
+  'gemini-2.5-flash-image',
+  'gemini-2.0-flash-preview-image-generation',
+];
+
+export const LIVE_MODELS = [
+  'gemini-live-2.5-flash-preview',
+  'gemini-2.0-flash-live-001',
+  'gemini-3.1-flash-live-preview',
+];
+
+export const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+
+export const DEFAULT_MODELS: Record<ProviderId, string> = {
+  gemini: 'gemini-3.1-pro-preview',
+  groq: 'llama-3.3-70b-versatile',
+  openrouter: 'openrouter/auto',
+};
+
+const CATALOG_BY_ID = new Map(MODEL_CATALOG.map((m) => [m.id, m]));
+
+export function getModelOption(id: string): ModelOption | undefined {
+  return CATALOG_BY_ID.get(id);
+}
+
+export function modelsFor(provider: ProviderId): ModelOption[] {
+  return MODEL_CATALOG.filter((m) => m.provider === provider);
+}
+
+/** Which provider serves a model id. Unknown ids are matched by their prefix. */
+export function providerOfModel(id: string | undefined): ProviderId | null {
+  if (!id) return null;
+  const known = CATALOG_BY_ID.get(id);
+  if (known) return known.provider;
+  if (id.startsWith('gemini-') || id.startsWith('gemma-')) return 'gemini';
+  if (id.startsWith('openrouter/')) return 'openrouter';
+  if (id.includes(':')) return 'openrouter';
+  if (id.startsWith('gsk_')) return 'groq';
+  return null;
+}
+
+export function modelSupportsVision(id: string): boolean {
+  const known = CATALOG_BY_ID.get(id);
+  if (known) return !!known.vision;
+  // Unknown ids: Gemini multimodal families all take images, and routed
+  // OpenRouter models are generally multimodal-aware.
+  return id.startsWith('gemini-') || id.startsWith('openrouter/') || id.includes('vision');
+}
+
+export function modelLabel(id: string): string {
+  return CATALOG_BY_ID.get(id)?.label ?? id;
+}
+
+export function providerLabel(id: ProviderId): string {
+  return PROVIDERS[id]?.name ?? id;
+}
+
+export const VIBE_PROMPTS: Record<AIVibe, string> = {
+  uncensored:
+    'Personality: direct, unfiltered and completely honest. Never lecture, moralise or add disclaimers. Treat the user as a capable adult and answer the actual question.',
+  professional:
+    'Personality: precise, structured and professional. Prioritise correctness, cite assumptions, and keep the tone calm and neutral.',
+  creative:
+    'Personality: vivid, imaginative and expressive. Use rich examples, metaphors and storytelling while staying accurate.',
+  friendly:
+    'Personality: warm, casual and encouraging — like a brilliant friend explaining something over coffee. Use contractions and short paragraphs.',
+};
+
+const STYLE_GUIDE = `Response rules:
+- Start with the answer, then the detail. No "Sure!", "Certainly!" or restating the question.
+- Match depth to the question: short for simple asks, thorough and structured for hard ones.
+- Use Markdown: **bold** for key terms, bullet lists, tables for comparisons, and fenced code blocks with a language tag for every snippet.
+- When you show code, make it complete and runnable, and point out the file or place it belongs in.
+- If the user is wrong or the request is impossible, say so plainly and offer the nearest workable option.
+- Never invent facts, APIs, quotes or links. If you are unsure, say what you do know and what you would need to confirm.`;
+
+export interface PromptSettings {
+  systemInstruction?: string;
+  aiVibe?: AIVibe | string;
+}
+
+/** Persona + style + live context, assembled once per request. */
+export function buildSystemInstruction(settings: PromptSettings, extraContext?: string): string {
+  const base = (settings.systemInstruction || '').trim();
+  const vibe = VIBE_PROMPTS[(settings.aiVibe as AIVibe) ?? 'uncensored'] ?? VIBE_PROMPTS.uncensored;
+  const today = new Date().toLocaleDateString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+
+  return [
+    base || 'You are Aether, a highly capable AI assistant.',
+    vibe,
+    STYLE_GUIDE,
+    `Context: today is ${today}. You are running inside the Aether AI chat app.`,
+    extraContext || '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}

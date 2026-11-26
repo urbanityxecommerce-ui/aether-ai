@@ -1,0 +1,10 @@
+{
+  "projectId": "blackscorpio-ai",
+  "appId": "1:618437644944:web:42c51cd70d825849e9be15",
+  "apiKey": "AIzaSyCJDdFBbnOFQCEZx0Wn_lXEAYq8KF5db5A",
+  "authDomain": "blackscorpio-ai.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "blackscorpio-ai.firebasestorage.app",
+  "messagingSenderId": "618437644944",
+  "measurementId": "G-BRJVCJVHNL"
+}
