@@ -162,8 +162,12 @@ interface AttemptPlan {
   model: string;
 }
 
-/** The only fully uncensored model in the catalog; used first in uncensored mode. */
-export const UNCENSORED_MODEL = 'cognitivecomputations/dolphin-mistral-24b-venice-edition';
+/** Uncensored models, best first; uncensored mode starts with these. */
+export const UNCENSORED_MODELS = [
+  'nousresearch/hermes-4-405b',
+  'cognitivecomputations/dolphin-mistral-24b-venice-edition',
+];
+export const UNCENSORED_MODEL = UNCENSORED_MODELS[0];
 
 function buildAttempts(settings: AISettingsLike, needVision: boolean): AttemptPlan[] {
   const disabled = new Set(settings.disabledProviders || []);
@@ -177,7 +181,7 @@ function buildAttempts(settings: AISettingsLike, needVision: boolean): AttemptPl
     hasKey('openrouter', settings) &&
     !needVision
   ) {
-    plans.push({ provider: 'openrouter', model: UNCENSORED_MODEL });
+    for (const model of UNCENSORED_MODELS) plans.push({ provider: 'openrouter', model });
   }
 
   for (const provider of orderedProviders(settings)) {
